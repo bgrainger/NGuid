@@ -45,6 +45,20 @@ var guidv8ForName = GuidHelpers.CreateVersion8FromName(HashAlgorithmName.SHA256,
     GuidHelpers.DnsNamespace, "www.example.com"u8);
 ```
 
+### TypeID Compatibility
+
+[TypeID](https://github.com/jetify-com/typeid) extends UUIDv7 with an optional lowercase type prefix
+and a 26-character base32 suffix. `CreateTypeId` generates a new UUIDv7 TypeID, while
+`ToTypeIdString` formats an existing UUID with an optional prefix.
+
+```csharp
+// creates a new TypeID using a UUIDv7, e.g., user_01h455vb4pex5vsknk084sn02q
+var typeId = GuidHelpers.CreateTypeId("user");
+
+// formats any existing UUID as a TypeID
+var unprefixedTypeId = GuidHelpers.ToTypeIdString(guidv7);
+```
+
 ## License
 
 [MIT](https://github.com/bgrainger/NGuid/blob/master/LICENSE)
