@@ -223,6 +223,136 @@ public class GuidHelpersTests
 		Assert.Throws<ArgumentException>(() => GuidHelpers.CreateVersion6FromVersion1(new Guid(input)));
 
 	[Theory]
+	[InlineData("00000000-0000-0000-0000-000000000000", "", "00000000000000000000000000")]
+	[InlineData("00000000-0000-0000-0000-000000000001", "", "00000000000000000000000001")]
+	[InlineData("00000000-0000-0000-0000-00000000000a", "", "0000000000000000000000000a")]
+	[InlineData("00000000-0000-0000-0000-000000000010", "", "0000000000000000000000000g")]
+	[InlineData("00000000-0000-0000-0000-000000000020", "", "00000000000000000000000010")]
+	[InlineData("ffffffff-ffff-ffff-ffff-ffffffffffff", "", "7zzzzzzzzzzzzzzzzzzzzzzzzz")]
+	[InlineData("0110c853-1d09-52d8-d73e-1194e95b5f19", "prefix", "prefix_0123456789abcdefghjkmnpqrs")]
+	[InlineData("01890a5d-ac96-774b-bcce-b302099a8057", "prefix", "prefix_01h455vb4pex5vsknk084sn02q")]
+	[InlineData("00000000-0000-0000-0000-000000000000", "pre_fix", "pre_fix_00000000000000000000000000")]
+	public void FormatTypeId(string uuid, string prefix, string expected)
+	{
+		var guid = new Guid(uuid);
+		Assert.Equal(expected, GuidHelpers.ToTypeIdString(guid, prefix));
+
+		var chars = new char[expected.Length];
+		Assert.True(GuidHelpers.TryFormatTypeId(guid, prefix, chars, out var charsWritten));
+		Assert.Equal(expected.Length, charsWritten);
+		Assert.Equal(expected, new string(chars));
+
+		var bytes = new byte[expected.Length];
+		Assert.True(GuidHelpers.TryFormatTypeId(guid, prefix, bytes, out var bytesWritten));
+		Assert.Equal(expected.Length, bytesWritten);
+		Assert.Equal(expected, Encoding.ASCII.GetString(bytes));
+	}
+
+	[Theory]
+	[InlineData(0, false, 0)]
+	[InlineData(25, false, 0)]
+	[InlineData(26, true, 26)]
+	[InlineData(40, true, 26)]
+	public void TryFormatTypeIdWithoutPrefixChars(int bufferSize, bool expectedSuccess, int expectedCharsWritten)
+	{
+		var buffer = new char[bufferSize];
+		var success = GuidHelpers.TryFormatTypeId(Guid.Empty, "", buffer, out var charsWritten);
+		Assert.Equal(expectedSuccess, success);
+		Assert.Equal(expectedCharsWritten, charsWritten);
+	}
+
+	[Theory]
+	[InlineData(0, false, 0)]
+	[InlineData(30, false, 0)]
+	[InlineData(31, true, 31)]
+	[InlineData(40, true, 31)]
+	public void TryFormatTypeIdWithPrefixChars(int bufferSize, bool expectedSuccess, int expectedCharsWritten)
+	{
+		var buffer = new char[bufferSize];
+		var success = GuidHelpers.TryFormatTypeId(Guid.Empty, "user", buffer, out var charsWritten);
+		Assert.Equal(expectedSuccess, success);
+		Assert.Equal(expectedCharsWritten, charsWritten);
+	}
+
+	[Theory]
+	[InlineData(0, false, 0)]
+	[InlineData(25, false, 0)]
+	[InlineData(26, true, 26)]
+	[InlineData(40, true, 26)]
+	public void TryFormatTypeIdWithoutPrefixBytes(int bufferSize, bool expectedSuccess, int expectedBytesWritten)
+	{
+		Span<byte> buffer = stackalloc byte[bufferSize];
+		var success = GuidHelpers.TryFormatTypeId(Guid.Empty, "", buffer, out var bytesWritten);
+		Assert.Equal(expectedSuccess, success);
+		Assert.Equal(expectedBytesWritten, bytesWritten);
+	}
+
+	[Theory]
+	[InlineData(0, false, 0)]
+	[InlineData(30, false, 0)]
+	[InlineData(31, true, 31)]
+	[InlineData(40, true, 31)]
+	public void TryFormatTypeIdWithPrefixBytes(int bufferSize, bool expectedSuccess, int expectedBytesWritten)
+	{
+		Span<byte> buffer = stackalloc byte[bufferSize];
+		var success = GuidHelpers.TryFormatTypeId(Guid.Empty, "user", buffer, out var bytesWritten);
+		Assert.Equal(expectedSuccess, success);
+		Assert.Equal(expectedBytesWritten, bytesWritten);
+	}
+
+	[Theory]
+	[InlineData("User")]
+	[InlineData("user1")]
+	[InlineData("_user")]
+	[InlineData("user_")]
+	[InlineData("user-name")]
+	[InlineData("üser")]
+	[InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+	public void InvalidTypeIdPrefix(string prefix)
+	{
+		var ex = Assert.Throws<ArgumentException>(() => GuidHelpers.ToTypeIdString(Guid.Empty, prefix));
+		Assert.Equal("prefix", ex.ParamName);
+		Assert.Throws<ArgumentException>(() => GuidHelpers.TryFormatTypeId(Guid.Empty, prefix, new char[90], out _));
+		Assert.Throws<ArgumentException>(() => GuidHelpers.TryFormatTypeId(Guid.Empty, prefix, new byte[90], out _));
+	}
+
+	[Fact]
+	public void NullTypeIdPrefix()
+	{
+		var ex = Assert.Throws<ArgumentNullException>(() => GuidHelpers.ToTypeIdString(Guid.Empty, null!));
+		Assert.Equal("prefix", ex.ParamName);
+		Assert.Throws<ArgumentNullException>(() => GuidHelpers.TryFormatTypeId(Guid.Empty, null!, new char[90], out _));
+		Assert.Throws<ArgumentNullException>(() => GuidHelpers.TryFormatTypeId(Guid.Empty, null!, new byte[90], out _));
+	}
+
+	[Fact]
+	public void CreateTypeId()
+	{
+		var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+		var typeId = GuidHelpers.CreateTypeId("user");
+		var after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+		Assert.StartsWith("user_", typeId, StringComparison.Ordinal);
+		Assert.Equal(31, typeId.Length);
+
+		var bytes = DecodeTypeIdSuffix(typeId);
+		var timestamp =
+			((long) bytes[0] << 40) | ((long) bytes[1] << 32) | ((long) bytes[2] << 24) |
+			((long) bytes[3] << 16) | ((long) bytes[4] << 8) | bytes[5];
+		Assert.InRange(timestamp, before, after);
+		Assert.Equal(0x70, bytes[6] & 0xF0);
+		Assert.Equal(0x80, bytes[8] & 0xC0);
+
+		var guidBytes = (byte[]) bytes.Clone();
+		Array.Reverse(guidBytes, 0, 4);
+		Array.Reverse(guidBytes, 4, 2);
+		Array.Reverse(guidBytes, 6, 2);
+		Assert.Equal(typeId, GuidHelpers.ToTypeIdString(new Guid(guidBytes), "user"));
+
+		Assert.Equal(26, GuidHelpers.CreateTypeId().Length);
+	}
+
+	[Theory]
 	[InlineData("00112233445566778899AABBCCDDEEFF", "00112233-4455-8677-8899-aabbccddeeff")]
 	[InlineData("112233445566778899AABBCCDDEEFF00", "11223344-5566-8788-99aa-bbccddeeff00")]
 	[InlineData("00000000000000000000000000000000", "00000000-0000-8000-8000-000000000000")]
@@ -330,6 +460,41 @@ public class GuidHelpersTests
 	{
 		var ex = Assert.Throws<ArgumentNullException>(() => GuidHelpers.CreateVersion8FromName(new("SHA256"), GuidHelpers.DnsNamespace, default(byte[])!));
 		Assert.Equal("name", ex.ParamName);
+	}
+
+	private static byte[] DecodeTypeIdSuffix(string typeId)
+	{
+		const string alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
+		var suffix = typeId.Substring(typeId.LastIndexOf('_') + 1);
+		var bytes = new byte[16];
+		uint buffer = 0;
+		var bits = 0;
+		var byteIndex = 0;
+		for (var i = 0; i < suffix.Length; i++)
+		{
+			var value = (uint) alphabet.AsSpan().IndexOf(suffix[i]);
+			if (value > 31 || (i == 0 && value > 7))
+				throw new InvalidOperationException("Invalid TypeID suffix.");
+			if (i == 0)
+			{
+				value &= 0x07;
+				bits += 3;
+			}
+			else
+			{
+				bits += 5;
+			}
+			buffer = (buffer << (i == 0 ? 3 : 5)) | value;
+			if (bits >= 8)
+			{
+				bits -= 8;
+				bytes[byteIndex++] = (byte) (buffer >> bits);
+				buffer &= (1u << bits) - 1;
+			}
+		}
+		if (byteIndex != 16 || bits != 0)
+			throw new InvalidOperationException("Invalid TypeID suffix length.");
+		return bytes;
 	}
 
 #if NET8_0_OR_GREATER

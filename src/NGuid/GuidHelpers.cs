@@ -318,6 +318,174 @@ public static class GuidHelpers
 	}
 
 	/// <summary>
+	/// Creates a new <a href="https://github.com/jetify-com/typeid">TypeID</a> with an optional type prefix using a
+	/// Version 7 UUID based on the current time and random data.
+	/// </summary>
+	/// <param name="prefix">The TypeID type prefix. May be empty; otherwise it must contain at most 63 lowercase ASCII
+	/// letters or underscores and start and end with a letter.</param>
+	/// <returns>A new TypeID string.</returns>
+	/// <exception cref="ArgumentException"><paramref name="prefix"/> is not a valid TypeID prefix.</exception>
+	public static string CreateTypeId(string prefix = "") =>
+		ToTypeIdString(CreateVersion7(), prefix);
+
+	/// <summary>
+	/// Formats the specified <see cref="Guid"/> as a <a href="https://github.com/jetify-com/typeid">TypeID</a>.
+	/// </summary>
+	/// <param name="guid">The 128-bit UUID to encode.</param>
+	/// <param name="prefix">The TypeID type prefix. May be empty; otherwise it must contain at most 63 lowercase ASCII
+	/// letters or underscores and start and end with a letter.</param>
+	/// <returns>The TypeID string for the specified UUID and prefix.</returns>
+	/// <exception cref="ArgumentNullException"><paramref name="prefix"/> is <see langword="null"/>.</exception>
+	/// <exception cref="ArgumentException"><paramref name="prefix"/> is not a valid TypeID prefix.</exception>
+	/// <remarks>Any UUID version can be encoded; use <see cref="CreateTypeId"/> to generate a new UUIDv7 TypeID.</remarks>
+	public static string ToTypeIdString(Guid guid, string prefix = "")
+	{
+#if NET6_0_OR_GREATER
+		ArgumentNullException.ThrowIfNull(prefix);
+#else
+		if (prefix is null)
+			throw new ArgumentNullException(nameof(prefix));
+#endif
+		ValidateTypeIdPrefix(prefix.AsSpan());
+
+		var length = prefix.Length == 0 ? 26 : prefix.Length + 27;
+#if NET6_0_OR_GREATER
+		return string.Create(length, (guid, prefix), static (destination, state) =>
+			FormatTypeId(state.guid, state.prefix.AsSpan(), destination));
+#else
+		var destination = new char[length];
+		FormatTypeId(guid, prefix.AsSpan(), destination);
+		return new string(destination);
+#endif
+	}
+
+	/// <summary>
+	/// Tries to format the specified <see cref="Guid"/> as a <a href="https://github.com/jetify-com/typeid">TypeID</a>
+	/// into the provided character span.
+	/// </summary>
+	/// <param name="guid">The 128-bit UUID to encode.</param>
+	/// <param name="prefix">The TypeID type prefix. May be empty; otherwise it must contain at most 63 lowercase ASCII
+	/// letters or underscores and start and end with a letter.</param>
+	/// <param name="destination">The span in which to write the TypeID. It must have room for the prefix, a separator
+	/// (when the prefix is non-empty), and a 26-character suffix.</param>
+	/// <param name="charsWritten">When this method returns, contains the number of characters written into
+	/// <paramref name="destination"/>.</param>
+	/// <returns><see langword="true"/> if the TypeID was written; otherwise, <see langword="false"/>.</returns>
+	/// <exception cref="ArgumentNullException"><paramref name="prefix"/> is <see langword="null"/>.</exception>
+	/// <exception cref="ArgumentException"><paramref name="prefix"/> is not a valid TypeID prefix.</exception>
+	public static bool TryFormatTypeId(Guid guid, string prefix, Span<char> destination, out int charsWritten)
+	{
+#if NET6_0_OR_GREATER
+		ArgumentNullException.ThrowIfNull(prefix);
+#else
+		if (prefix is null)
+			throw new ArgumentNullException(nameof(prefix));
+#endif
+		ValidateTypeIdPrefix(prefix.AsSpan());
+
+		var requiredLength = prefix.Length == 0 ? 26 : prefix.Length + 27;
+		if (destination.Length < requiredLength)
+		{
+			charsWritten = 0;
+			return false;
+		}
+
+		FormatTypeId(guid, prefix.AsSpan(), destination);
+		charsWritten = requiredLength;
+		return true;
+	}
+
+	/// <summary>
+	/// Tries to format the specified <see cref="Guid"/> as a <a href="https://github.com/jetify-com/typeid">TypeID</a>
+	/// into the provided byte span as UTF-8.
+	/// </summary>
+	/// <param name="guid">The 128-bit UUID to encode.</param>
+	/// <param name="prefix">The TypeID type prefix. May be empty; otherwise it must contain at most 63 lowercase ASCII
+	/// letters or underscores and start and end with a letter.</param>
+	/// <param name="destination">The span in which to write the TypeID. It must have room for the prefix, a separator
+	/// (when the prefix is non-empty), and a 26-character suffix.</param>
+	/// <param name="bytesWritten">When this method returns, contains the number of bytes written into
+	/// <paramref name="destination"/>.</param>
+	/// <returns><see langword="true"/> if the TypeID was written; otherwise, <see langword="false"/>.</returns>
+	/// <exception cref="ArgumentNullException"><paramref name="prefix"/> is <see langword="null"/>.</exception>
+	/// <exception cref="ArgumentException"><paramref name="prefix"/> is not a valid TypeID prefix.</exception>
+	public static bool TryFormatTypeId(Guid guid, string prefix, Span<byte> destination, out int bytesWritten)
+	{
+#if NET6_0_OR_GREATER
+		ArgumentNullException.ThrowIfNull(prefix);
+#else
+		if (prefix is null)
+			throw new ArgumentNullException(nameof(prefix));
+#endif
+		ValidateTypeIdPrefix(prefix.AsSpan());
+
+		var requiredLength = prefix.Length == 0 ? 26 : prefix.Length + 27;
+		if (destination.Length < requiredLength)
+		{
+			bytesWritten = 0;
+			return false;
+		}
+
+		Span<char> chars = stackalloc char[90];
+		FormatTypeId(guid, prefix.AsSpan(), chars);
+		for (var i = 0; i < requiredLength; i++)
+			destination[i] = (byte) chars[i];
+		bytesWritten = requiredLength;
+		return true;
+	}
+
+	private static void FormatTypeId(Guid guid, ReadOnlySpan<char> prefix, Span<char> destination)
+	{
+		prefix.CopyTo(destination);
+		var offset = prefix.Length;
+		if (offset > 0)
+			destination[offset++] = '_';
+
+#if NET6_0_OR_GREATER
+		Span<byte> guidBytes = stackalloc byte[16];
+#else
+		var guidBytes = new byte[16];
+#endif
+		WriteBigEndian(guid, guidBytes);
+		FormatTypeIdSuffix(guidBytes, destination.Slice(offset));
+	}
+
+	private static void FormatTypeIdSuffix(ReadOnlySpan<byte> guidBytes, Span<char> destination)
+	{
+		uint buffer = 0;
+		var bits = 2;
+		var outputIndex = 0;
+		for (var i = 0; i < guidBytes.Length; i++)
+		{
+			buffer = (buffer << 8) | guidBytes[i];
+			bits += 8;
+			while (bits >= 5)
+			{
+				bits -= 5;
+				destination[outputIndex++] = TypeIdAlphabet[(int) ((buffer >> bits) & 0x1F)];
+			}
+			buffer &= (1u << bits) - 1;
+		}
+	}
+
+	private static void ValidateTypeIdPrefix(ReadOnlySpan<char> prefix)
+	{
+		if (prefix.Length > 63)
+			throw new ArgumentException("The TypeID prefix must be at most 63 characters.", nameof(prefix));
+		if (prefix.Length == 0)
+			return;
+		if (!IsLowercaseAsciiLetter(prefix[0]) || !IsLowercaseAsciiLetter(prefix[prefix.Length - 1]))
+			throw new ArgumentException("The TypeID prefix must start and end with a lowercase ASCII letter.", nameof(prefix));
+		for (var i = 0; i < prefix.Length; i++)
+		{
+			if (!IsLowercaseAsciiLetter(prefix[i]) && prefix[i] != '_')
+				throw new ArgumentException("The TypeID prefix may contain only lowercase ASCII letters and underscores.", nameof(prefix));
+		}
+	}
+
+	private static bool IsLowercaseAsciiLetter(char c) => c is >= 'a' and <= 'z';
+
+	/// <summary>
 	/// Creates a Version 8 UUID from the first 16 bytes of the specified input. Those bytes are copied to the returned
 	/// <see cref="Guid"/> except for the reserved <c>version</c> and <c>variant</c> bits, which are set to 8
 	/// and 2 respectively; any additional bytes are ignored.
@@ -504,6 +672,8 @@ public static class GuidHelpers
 
 	// UUID v1 and v6 uses a count of 100-nanosecond intervals since 00:00:00.00 UTC, 15 October 1582
 	private static readonly DateTime s_gregorianEpoch = new(1582, 10, 15, 0, 0, 0, DateTimeKind.Utc);
+
+	private const string TypeIdAlphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 
 	// throws EncoderFallbackException for invalid UTF-16 instead of substituting U+FFFD
 	private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
